@@ -3,25 +3,36 @@ from flask_cors import CORS
 import pickle, numpy as np, xgboost as xgb
 import webbrowser, threading, os
 
-app = Flask(__name__, static_folder=".")
+# Always resolve relative to this file's location, then go up to project root
+# Works whether you run: python app.py (from ui/) or python ui/app.py (from root)
+FILE_DIR  = os.path.dirname(os.path.abspath(__file__))
+BASE_DIR  = os.path.dirname(FILE_DIR) if os.path.basename(FILE_DIR) == "ui" else FILE_DIR
+MODEL_DIR = os.path.join(BASE_DIR, "model")
+UI_DIR    = os.path.join(BASE_DIR, "ui")
+
+app = Flask(__name__, static_folder=UI_DIR)
 CORS(app)
 
 # ── Load model artifacts ──────────────────────────────────────────────────────
 model = xgb.XGBClassifier()
-model.load_model("medical_model.ubj")
+model.load_model(os.path.join(MODEL_DIR, "medical_model.ubj"))
 
-with open("label_encoder.pkl", "rb") as f:
+with open(os.path.join(MODEL_DIR, "label_encoder.pkl"), "rb") as f:
     le = pickle.load(f)
 
-with open("feature_cols.pkl", "rb") as f:
+with open(os.path.join(MODEL_DIR, "feature_cols.pkl"), "rb") as f:
     FEATURE_COLS = pickle.load(f)
 
 # ── Serve the frontend ────────────────────────────────────────────────────────
 @app.route("/")
 def index():
-    return send_from_directory(".", "index.html")
+    return send_from_directory(UI_DIR, "index.html")
 
-# ── Health check (used by the connection indicator in the UI) ─────────────────
+@app.route("/<path:filename>")
+def static_files(filename):
+    return send_from_directory(UI_DIR, filename)
+
+# ── Health check ──────────────────────────────────────────────────────────────
 @app.route("/health")
 def health():
     return jsonify({"status": "ok"})
@@ -32,7 +43,6 @@ def predict():
     body = request.get_json(silent=True) or {}
     symptoms = body.get("symptoms", [])
 
-    # Build feature vector
     patient = {col: 0 for col in FEATURE_COLS}
     for s in symptoms:
         key = s.strip().lower().replace(" ", "_")
@@ -41,7 +51,6 @@ def predict():
 
     X = np.array([[patient[c] for c in FEATURE_COLS]], dtype=np.float32)
 
-    # Predict
     probs = model.predict_proba(X)[0]
     top3_idx = np.argsort(probs)[-3:][::-1]
 
@@ -55,7 +64,7 @@ def predict():
 
     return jsonify(results)
 
-# ── Auto-open browser once on startup ────────────────────────────────────────
+# ── Auto-open browser ─────────────────────────────────────────────────────────
 def open_browser():
     webbrowser.open("http://127.0.0.1:5000")
 
